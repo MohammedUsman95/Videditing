@@ -1,0 +1,198 @@
+name: Build and Deploy ShortsForge Pro
+
+on:
+  push:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Extract zip, fix build, and add mobile PWA manifest
+        run: |
+          set -e
+          ZIP=$(ls -1 *.zip | head -n 1)
+          echo "Using archive: $ZIP"
+          rm -rf _app && mkdir -p _app
+          unzip -q "$ZIP" -d _app
+          if [ -d "_app/shortsforge-pro" ]; then
+            APP="_app/shortsforge-pro"
+          else
+            APP="_app"
+          fi
+          echo "APP_DIR=$APP" >> "$GITHUB_ENV"
+          python3 - "$APP" << 'PY'
+          import json, os, struct, sys, zlib
+          app = sys.argv[1]
+          repo_full = os.environ.get("GITHUB_REPOSITORY", "")
+          repo = repo_full.split("/")[1] if "/" in repo_full else ""
+          is_user = repo.lower().endswith(".github.io")
+          base = f"/{repo}" if os.environ.get("GITHUB_ACTIONS") == "true" and repo and not is_user else ""
+
+          # 1. Auto-detect GitHub Pages basePath (keeps /Videditing casing)
+          cfg = """/** @type {import('next').NextConfig} */
+          const repoName = process.env.GITHUB_REPOSITORY?.split('/')[1] || '';
+          const isUserPagesRepo = repoName.toLowerCase().endsWith('.github.io');
+          const basePath =
+            process.env.GITHUB_ACTIONS === 'true' && repoName && !isUserPagesRepo
+              ? `/${repoName}`
+              : '';
+          const nextConfig = {
+            output: 'export',
+            trailingSlash: true,
+            basePath,
+            env: { NEXT_PUBLIC_BASE_PATH: basePath },
+            images: { unoptimized: true },
+            eslint: { ignoreDuringBuilds: true },
+          };
+          export default nextConfig;
+          """
+          open(os.path.join(app, "next.config.mjs"), "w", encoding="utf-8").write(cfg)
+
+          # 2. Pin TypeScript 5.6.3
+          pkg_p = os.path.join(app, "package.json")
+          pkg = json.load(open(pkg_p, encoding="utf-8"))
+          pkg["devDependencies"]["typescript"] = "5.6.3"
+          json.dump(pkg, open(pkg_p, "w", encoding="utf-8"), indent=2)
+
+          # 3. Fix literal newline syntax error in src/lib/ai.ts
+          ai_p = os.path.join(app, "src/lib/ai.ts")
+          if os.path.exists(ai_p):
+              t = open(ai_p, encoding="utf-8").read()
+              t = t.replace(".join('\n')", ".join('\\n')")
+              t = t.replace("exact mood.\n'", "exact mood.\\n'")
+              open(ai_p, "w", encoding="utf-8").write(t)
+
+          # 4. Fix localStorage hydration mismatch in ScriptPanel.tsx
+          sp_p = os.path.join(app, "src/components/panels/ScriptPanel.tsx")
+          if os.path.exists(sp_p):
+              t = open(sp_p, encoding="utf-8").read()
+              if "useState(() => getSavedKey" in t:
+                  t = t.replace("import { useState } from 'react';", "import { useEffect, useState } from 'react';")
+                  old = "  const [geminiKey, setGeminiKey] = useState(() => getSavedKey(LS_GEMINI_KEY));\n  const [openaiKey, setOpenaiKey] = useState(() => getSavedKey(LS_OPENAI_KEY));"
+                  new = "  const [geminiKey, setGeminiKey] = useState('');\n  const [openaiKey, setOpenaiKey] = useState('');\n  useEffect(() => {\n    setGeminiKey(getSavedKey(LS_GEMINI_KEY));\n    setOpenaiKey(getSavedKey(LS_OPENAI_KEY));\n  }, []);"
+                  t = t.replace(old, new)
+                  open(sp_p, "w", encoding="utf-8").write(t)
+
+          # 5. Guard ctx.filter reset for older Safari in renderer.ts
+          ren_p = os.path.join(app, "src/lib/renderer.ts")
+          if os.path.exists(ren_p):
+              t = open(ren_p, encoding="utf-8").read()
+              t = t.replace("  if (isSelected) {\n    ctx.filter = 'none';", "  if (isSelected) {\n    if ('filter' in ctx) {\n      try { ctx.filter = 'none'; } catch {}\n    }")
+              open(ren_p, "w", encoding="utf-8").write(t)
+
+          # 6. Fix w-13 Tailwind class in LeftDrawer.tsx
+          ld_p = os.path.join(app, "src/components/LeftDrawer.tsx")
+          if os.path.exists(ld_p):
+              t = open(ld_p, encoding="utf-8").read()
+              t = t.replace("flex w-13 flex-col", "flex w-[52px] flex-col")
+              open(ld_p, "w", encoding="utf-8").write(t)
+
+          # 7. Generate PWA icons (192x192 & 512x512) + manifest.json
+          pub = os.path.join(app, "public")
+          os.makedirs(pub, exist_ok=True)
+          def make_icon(path, size):
+              def chunk(tag, data):
+                  return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+              rows = bytearray()
+              for y in range(size):
+                  rows.append(0)
+                  ny = y / max(1, size - 1)
+                  for x in range(size):
+                      nx = x / max(1, size - 1)
+                      in_tri = (0.37 <= nx <= 0.72) and (abs(ny - 0.5) <= (0.72 - nx) * 0.58)
+                      in_pad = 0.08 <= nx <= 0.92 and 0.08 <= ny <= 0.92
+                      if in_tri:
+                          r = int(41 + (163 - 41) * ny)
+                          g = int(227 + (255 - 227) * ny)
+                          b = int(255 + (20 - 255) * ny)
+                      elif in_pad:
+                          r, g, b = 18, 22, 34
+                      else:
+                          r = int(41 + (57 - 41) * (nx + ny) * 0.5)
+                          g = int(227 + (255 - 227) * (nx + ny) * 0.5)
+                          b = int(255 + (20 - 255) * (nx + ny) * 0.5)
+                      rows += bytes((r, g, b))
+              ihdr = struct.pack("!IIBBBBB", size, size, 8, 2, 0, 0, 0)
+              png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b"")
+              open(path, "wb").write(png)
+
+          make_icon(os.path.join(pub, "icon-192.png"), 192)
+          make_icon(os.path.join(pub, "icon-512.png"), 512)
+
+          start = f"{base}/" if base else "/"
+          manifest = {
+              "name": "ShortsForge Pro",
+              "short_name": "ShortsForge",
+              "id": start,
+              "start_url": start,
+              "scope": start,
+              "display": "standalone",
+              "background_color": "#0b0d12",
+              "theme_color": "#0b0d12",
+              "icons": [
+                  {"src": f"{start}icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+                  {"src": f"{start}icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+              ],
+          }
+          json.dump(manifest, open(os.path.join(pub, "manifest.json"), "w", encoding="utf-8"), indent=2)
+
+          # Link manifest & icon in src/app/layout.tsx
+          lay_p = os.path.join(app, "src/app/layout.tsx")
+          if os.path.exists(lay_p):
+              lt = open(lay_p, encoding="utf-8").read()
+              if "manifest:" not in lt:
+                  lt = lt.replace(
+                      "export const metadata: Metadata = {",
+                      f"export const metadata: Metadata = {{\n  manifest: '{start}manifest.json',\n  icons: {{ apple: '{start}icon-192.png' }},",
+                      1,
+                  )
+                  open(lay_p, "w", encoding="utf-8").write(lt)
+          PY
+
+      - name: Install dependencies and build static site
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          npm install
+          npm run build
+          touch out/.nojekyll
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v6
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: ${{ env.APP_DIR }}/out
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
