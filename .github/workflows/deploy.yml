@@ -1,4 +1,4 @@
-name: Build and Deploy ShortsForge Pro
+name: Deploy ShortsForge Pro
 
 on:
   push:
@@ -23,108 +23,21 @@ jobs:
         with:
           node-version: "22"
           package-manager-cache: false
-
-      - name: Extract and patch app
-        run: |
-          set -e
-          ZIP=$(ls -1 *.zip | head -n 1)
-          rm -rf _app && mkdir -p _app
-          unzip -q "$ZIP" -d _app
-          APP="_app/shortsforge-pro"
-          [ -d "$APP" ] || APP="_app"
-          echo "APP_DIR=$APP" >> "$GITHUB_ENV"
-          python3 - "$APP" << 'PY'
-          import json, os, struct, sys, zlib
-          app = sys.argv[1]
-          repo = os.environ.get("GITHUB_REPOSITORY", "/").split("/")[1]
-          base = "" if (not repo or repo.lower().endswith(".github.io")) else f"/{repo}"
-          start = f"{base}/" if base else "/"
-
-          open(f"{app}/next.config.mjs", "w").write(
-              f"export default {{ output: 'export', trailingSlash: true, basePath: '{base}', env: {{ NEXT_PUBLIC_BASE_PATH: '{base}' }}, images: {{ unoptimized: true }}, eslint: {{ ignoreDuringBuilds: true }}, typescript: {{ ignoreBuildErrors: true }} }};\n"
-          )
-
-          for old in ("postcss.config.mjs", "tailwind.config.ts"):
-              p = f"{app}/{old}"
-              if os.path.exists(p): os.remove(p)
-
-          open(f"{app}/postcss.config.js", "w").write("module.exports = { plugins: { tailwindcss: {}, autoprefixer: {} } };\n")
-          open(f"{app}/tailwind.config.js", "w").write(
-              "module.exports = { darkMode: 'class', content: ['./src/**/*.{js,ts,jsx,tsx,mdx}'], theme: { extend: { fontFamily: { sans: ['var(--font-inter)','system-ui','sans-serif'], mono: ['var(--font-mono)','monospace'], display: ['var(--font-montserrat)','Impact','sans-serif'] }, colors: { studio: { bg: 'var(--studio-bg)', panel: 'var(--studio-panel)', card: 'var(--studio-card)', elev: 'var(--studio-elev)', border: 'var(--studio-border)', text: 'var(--studio-text)', muted: 'var(--studio-muted)', accent: 'var(--studio-accent)', accent2: 'var(--studio-accent2)' } } } }, plugins: [] };\n"
-          )
-
-          css = """@tailwind base;
-          @tailwind components;
-          @tailwind utilities;
-          :root, html.dark { --font-inter:'Inter'; --font-mono:'JetBrains Mono'; --font-montserrat:'Montserrat'; --font-poppins:'Poppins'; --font-luckiest:'Luckiest Guy'; --font-lilita:'Lilita One'; --font-anton:'Anton'; --font-bangers:'Bangers'; --studio-bg:#0b0d12; --studio-panel:#12151e; --studio-card:#181c28; --studio-elev:#222738; --studio-border:#2a3044; --studio-text:#eef1f7; --studio-muted:#939db5; --studio-accent:#29e3ff; --studio-accent2:#39ff14; }
-          html.light { --studio-bg:#f1f4f9; --studio-panel:#ffffff; --studio-card:#f6f8fc; --studio-elev:#e9eef6; --studio-border:#d5dceb; --studio-text:#111622; --studio-muted:#5a647a; --studio-accent:#0284c7; --studio-accent2:#16a34a; }
-          * { box-sizing:border-box; }
-          input[type='range'] { accent-color:var(--studio-accent); }
-          .studio-input { width:100%; border-radius:0.5rem; border:1px solid var(--studio-border); background:var(--studio-bg); padding:0.5rem 0.625rem; font-size:0.75rem; color:var(--studio-text); outline:none; }
-          .studio-input:focus { border-color:var(--studio-accent); }
-          .studio-btn { display:inline-flex; align-items:center; justify-content:center; gap:0.375rem; border-radius:0.5rem; border:1px solid var(--studio-border); background:var(--studio-elev); padding:0.5rem 0.75rem; font-size:0.75rem; font-weight:600; color:var(--studio-text); }
-          .studio-btn:hover { border-color:var(--studio-accent); }
-          .studio-btn:disabled { opacity:0.45; pointer-events:none; }
-          .studio-btn-primary { display:inline-flex; align-items:center; justify-content:center; gap:0.375rem; border-radius:0.5rem; background:#22d3ee; padding:0.5rem 0.875rem; font-size:0.75rem; font-weight:700; color:#020617; }
-          .studio-btn-primary:hover { background:#67e8f9; }
-          .studio-btn-primary:disabled { opacity:0.45; pointer-events:none; }
-          .safe-pb { padding-bottom:max(0.35rem, env(safe-area-inset-bottom)); }
-          .safe-pt { padding-top:max(0.25rem, env(safe-area-inset-top)); }
-          """
-          open(f"{app}/src/app/globals.css", "w").write(css)
-
-          fonts_url = "https://fonts.googleapis.com/css2?family=Anton&family=Bangers&family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700&family=Lilita+One&family=Luckiest+Guy&family=Montserrat:wght@700;800;900&family=Poppins:wght@700;800;900&display=swap"
-          layout = (
-              "import type { Metadata, Viewport } from 'next';\n"
-              "import './globals.css';\n"
-              f"export const metadata: Metadata = {{ manifest: '{start}manifest.json', icons: {{ apple: '{start}icon-192.png' }}, title: 'ShortsForge Pro' }};\n"
-              "export const viewport: Viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover', themeColor: '#0c0e14' };\n"
-              "export default function RootLayout({ children }: { children: React.ReactNode }) {\n"
-              f"  return (<html lang=\"en\" className=\"dark\" suppressHydrationWarning><head><link rel=\"preconnect\" href=\"https://fonts.googleapis.com\" /><link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossOrigin=\"anonymous\" /><link rel=\"stylesheet\" href=\"{fonts_url}\" /></head><body className=\"font-sans antialiased overflow-hidden bg-studio-bg text-studio-text\">{'{children}'}</body></html>);\n"
-              "}\n"
-          )
-          open(f"{app}/src/app/layout.tsx", "w").write(layout)
-
-          pkg = json.load(open(f"{app}/package.json"))
-          pkg["devDependencies"]["typescript"] = "5.6.3"
-          json.dump(pkg, open(f"{app}/package.json", "w"), indent=2)
-
-          for rel, reps in [
-              ("src/lib/ai.ts", [(".join('\n')", ".join('\\n')"), ("exact mood.\n'", "exact mood.\\n'")]),
-              ("src/components/panels/ScriptPanel.tsx", [("import { useState } from 'react';", "import { useEffect, useState } from 'react';"), ("  const [geminiKey, setGeminiKey] = useState(() => getSavedKey(LS_GEMINI_KEY));\n  const [openaiKey, setOpenaiKey] = useState(() => getSavedKey(LS_OPENAI_KEY));", "  const [geminiKey, setGeminiKey] = useState('');\n  const [openaiKey, setOpenaiKey] = useState('');\n  useEffect(() => { setGeminiKey(getSavedKey(LS_GEMINI_KEY)); setOpenaiKey(getSavedKey(LS_OPENAI_KEY)); }, []);")]),
-              ("src/lib/renderer.ts", [("  if (isSelected) {\n    ctx.filter = 'none';", "  if (isSelected) {\n    if ('filter' in ctx) { try { ctx.filter = 'none'; } catch {} }")]),
-              ("src/components/LeftDrawer.tsx", [("flex w-13 flex-col", "flex w-[52px] flex-col")]),
-          ]:
-              p = f"{app}/{rel}"
-              if os.path.exists(p):
-                  t = open(p).read()
-                  for a, b in reps: t = t.replace(a, b)
-                  open(p, "w").write(t)
-
-          pub = f"{app}/public"
-          os.makedirs(pub, exist_ok=True)
-          def icon(path, sz):
-              ch = lambda tg, d: struct.pack("!I", len(d)) + tg + d + struct.pack("!I", zlib.crc32(tg + d) & 0xFFFFFFFF)
-              rows = b"".join(b"\x00" + b"".join(b"\x29\xe3\xff" if (0.37 <= x/sz <= 0.72 and abs(y/sz - 0.5) <= (0.72 - x/sz) * 0.58) else b"\x12\x16\x22" for x in range(sz)) for y in range(sz))
-              open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack("!IIBBBBB", sz, sz, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(rows, 9)) + ch(b"IEND", b""))
-          icon(f"{pub}/icon-192.png", 192)
-          icon(f"{pub}/icon-512.png", 512)
-          json.dump({"name": "ShortsForge Pro", "short_name": "ShortsForge", "id": start, "start_url": start, "scope": start, "display": "standalone", "background_color": "#0b0d12", "theme_color": "#0b0d12", "icons": [{"src": f"{start}icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"}, {"src": f"{start}icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}]}, open(f"{pub}/manifest.json", "w"), indent=2)
-          PY
-
-      - name: Build static site
-        working-directory: ${{ env.APP_DIR }}
+      - name: Extract and build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
         run: |
+          rm -rf _app && mkdir -p _app
+          ZIP=$(ls -1 shortsforge-v2*.zip | head -n 1)
+          unzip -q "$ZIP" -d _app
+          cd _app/shortsforge-pro
           npm install --legacy-peer-deps
           npm run build
           touch out/.nojekyll
-
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: ${{ env.APP_DIR }}/out
+          path: _app/shortsforge-pro/out
 
   deploy:
     environment:
@@ -135,5 +48,3 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v5
-defaults:
-  
