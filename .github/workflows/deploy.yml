@@ -28,7 +28,7 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
         run: |
           rm -rf _app && mkdir -p _app
-          ZIP=$(ls -1 shortsforge-v2*.zip | head -n 1)
+          ZIP=$(ls -1 *v3*.zip | head -n 1)
           unzip -q "$ZIP" -d _app
           cd _app/shortsforge-pro
           npm install --legacy-peer-deps
