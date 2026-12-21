@@ -69,13 +69,182 @@ jobs:
           """
           open(os.path.join(app, "next.config.mjs"), "w", encoding="utf-8").write(cfg)
 
-          # 2. Pin TypeScript 5.6.3
+          # 2. Rewrite globals.css without fragile @apply rules (fixes postcss-loader crash)
+          css = """@tailwind base;
+          @tailwind components;
+          @tailwind utilities;
+
+          :root,
+          html.dark {
+            --studio-bg: #0b0d12;
+            --studio-panel: #12151e;
+            --studio-card: #181c28;
+            --studio-elev: #222738;
+            --studio-border: #2a3044;
+            --studio-text: #eef1f7;
+            --studio-muted: #939db5;
+            --studio-accent: #29e3ff;
+            --studio-accent2: #39ff14;
+          }
+
+          html.light {
+            --studio-bg: #f1f4f9;
+            --studio-panel: #ffffff;
+            --studio-card: #f6f8fc;
+            --studio-elev: #e9eef6;
+            --studio-border: #d5dceb;
+            --studio-text: #111622;
+            --studio-muted: #5a647a;
+            --studio-accent: #0284c7;
+            --studio-accent2: #16a34a;
+          }
+
+          * {
+            box-sizing: border-box;
+          }
+
+          ::-webkit-scrollbar {
+            width: 7px;
+            height: 7px;
+          }
+          ::-webkit-scrollbar-track {
+            background: transparent;
+          }
+          ::-webkit-scrollbar-thumb {
+            background: rgba(148, 163, 184, 0.25);
+            border-radius: 999px;
+          }
+          ::-webkit-scrollbar-thumb:hover {
+            background: rgba(148, 163, 184, 0.45);
+          }
+
+          input[type='range'] {
+            accent-color: var(--studio-accent);
+          }
+
+          .studio-input {
+            width: 100%;
+            border-radius: 0.5rem;
+            border: 1px solid var(--studio-border);
+            background: var(--studio-bg);
+            padding: 0.5rem 0.625rem;
+            font-size: 0.75rem;
+            line-height: 1rem;
+            color: var(--studio-text);
+            outline: none;
+            transition: border-color 150ms ease;
+          }
+          .studio-input:focus {
+            border-color: var(--studio-accent);
+          }
+
+          .studio-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.375rem;
+            border-radius: 0.5rem;
+            border: 1px solid var(--studio-border);
+            background: var(--studio-elev);
+            padding: 0.5rem 0.75rem;
+            font-size: 0.75rem;
+            line-height: 1rem;
+            font-weight: 600;
+            color: var(--studio-text);
+            transition: all 150ms ease;
+          }
+          .studio-btn:hover {
+            border-color: var(--studio-accent);
+            opacity: 0.9;
+          }
+          .studio-btn:active {
+            transform: scale(0.98);
+          }
+          .studio-btn:disabled {
+            opacity: 0.45;
+            pointer-events: none;
+          }
+
+          .studio-btn-primary {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.375rem;
+            border-radius: 0.5rem;
+            background: #22d3ee;
+            padding: 0.5rem 0.875rem;
+            font-size: 0.75rem;
+            line-height: 1rem;
+            font-weight: 700;
+            color: #020617;
+            transition: all 150ms ease;
+          }
+          .studio-btn-primary:hover {
+            background: #67e8f9;
+          }
+          .studio-btn-primary:active {
+            transform: scale(0.98);
+          }
+          .studio-btn-primary:disabled {
+            opacity: 0.45;
+            pointer-events: none;
+          }
+
+          .safe-pb {
+            padding-bottom: max(0.35rem, env(safe-area-inset-bottom));
+          }
+          .safe-pt {
+            padding-top: max(0.25rem, env(safe-area-inset-top));
+          }
+          """
+          open(os.path.join(app, "src/app/globals.css"), "w", encoding="utf-8").write(css)
+
+          # 3. Use standard CommonJS postcss.config.js & tailwind.config.js
+          for old_cfg in ["postcss.config.mjs", "tailwind.config.ts"]:
+              op = os.path.join(app, old_cfg)
+              if os.path.exists(op):
+                  os.remove(op)
+
+          open(os.path.join(app, "postcss.config.js"), "w", encoding="utf-8").write(
+              "module.exports = { plugins: { tailwindcss: {}, autoprefixer: {} } };\n"
+          )
+          open(os.path.join(app, "tailwind.config.js"), "w", encoding="utf-8").write("""/** @type {import('tailwindcss').Config} */
+          module.exports = {
+            darkMode: 'class',
+            content: ['./src/**/*.{js,ts,jsx,tsx,mdx}'],
+            theme: {
+              extend: {
+                fontFamily: {
+                  sans: ['var(--font-inter)', 'system-ui', 'sans-serif'],
+                  mono: ['var(--font-mono)', 'ui-monospace', 'monospace'],
+                  display: ['var(--font-montserrat)', 'Impact', 'sans-serif'],
+                },
+                colors: {
+                  studio: {
+                    bg: 'var(--studio-bg)',
+                    panel: 'var(--studio-panel)',
+                    card: 'var(--studio-card)',
+                    elev: 'var(--studio-elev)',
+                    border: 'var(--studio-border)',
+                    text: 'var(--studio-text)',
+                    muted: 'var(--studio-muted)',
+                    accent: 'var(--studio-accent)',
+                    accent2: 'var(--studio-accent2)',
+                  },
+                },
+              },
+            },
+            plugins: [],
+          };
+          """)
+
+          # 4. Pin TypeScript 5.6.3
           pkg_p = os.path.join(app, "package.json")
           pkg = json.load(open(pkg_p, encoding="utf-8"))
           pkg["devDependencies"]["typescript"] = "5.6.3"
           json.dump(pkg, open(pkg_p, "w", encoding="utf-8"), indent=2)
 
-          # 3. Fix literal newline syntax error in src/lib/ai.ts
+          # 5. Fix literal newline syntax error in src/lib/ai.ts
           ai_p = os.path.join(app, "src/lib/ai.ts")
           if os.path.exists(ai_p):
               t = open(ai_p, encoding="utf-8").read()
@@ -83,7 +252,7 @@ jobs:
               t = t.replace("exact mood.\n'", "exact mood.\\n'")
               open(ai_p, "w", encoding="utf-8").write(t)
 
-          # 4. Fix localStorage hydration mismatch in ScriptPanel.tsx
+          # 6. Fix localStorage hydration mismatch in ScriptPanel.tsx
           sp_p = os.path.join(app, "src/components/panels/ScriptPanel.tsx")
           if os.path.exists(sp_p):
               t = open(sp_p, encoding="utf-8").read()
@@ -94,21 +263,21 @@ jobs:
                   t = t.replace(old, new)
                   open(sp_p, "w", encoding="utf-8").write(t)
 
-          # 5. Guard ctx.filter reset for older Safari in renderer.ts
+          # 7. Guard ctx.filter reset for older Safari in renderer.ts
           ren_p = os.path.join(app, "src/lib/renderer.ts")
           if os.path.exists(ren_p):
               t = open(ren_p, encoding="utf-8").read()
               t = t.replace("  if (isSelected) {\n    ctx.filter = 'none';", "  if (isSelected) {\n    if ('filter' in ctx) {\n      try { ctx.filter = 'none'; } catch {}\n    }")
               open(ren_p, "w", encoding="utf-8").write(t)
 
-          # 6. Fix w-13 Tailwind class in LeftDrawer.tsx
+          # 8. Fix w-13 Tailwind class in LeftDrawer.tsx
           ld_p = os.path.join(app, "src/components/LeftDrawer.tsx")
           if os.path.exists(ld_p):
               t = open(ld_p, encoding="utf-8").read()
               t = t.replace("flex w-13 flex-col", "flex w-[52px] flex-col")
               open(ld_p, "w", encoding="utf-8").write(t)
 
-          # 7. Generate PWA icons (192x192 & 512x512) + manifest.json
+          # 9. Generate PWA icons (192x192 & 512x512) + manifest.json
           pub = os.path.join(app, "public")
           os.makedirs(pub, exist_ok=True)
           def make_icon(path, size):
